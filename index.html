@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Мой Плеер</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#121218">
+<style>
+:root{--a:#1ed760;--bg:#121218;--card:#1c1c26;--tx:#f2f2f7;--mut:#9a9aac}
+body.light{--bg:#f1f2f7;--card:#fff;--tx:#17171f;--mut:#62626f}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:radial-gradient(900px 500px at 10% 0,color-mix(in srgb,var(--a) 20%,var(--bg)),var(--bg));background-attachment:fixed;color:var(--tx);min-height:100vh}
+main{max-width:900px;margin:auto;padding:16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+h1{margin:8px 0;font-size:24px}
+.card{background:var(--card);border-radius:18px;padding:16px;margin:12px 0;box-shadow:0 8px 24px #0003}
+button,.btn,select{background:color-mix(in srgb,var(--tx) 9%,transparent);color:var(--tx);border:0;border-radius:999px;padding:10px 16px;font:inherit;cursor:pointer}
+select option{color:#000}
+.on,.main{background:var(--a)!important;color:#08080c!important;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#drop{border:2px dashed var(--mut);text-align:center}
+#drop.over{border-color:var(--a)}
+#drop .row{justify-content:center}
+.mut{color:var(--mut);font-size:14px}
+.now{display:flex;gap:16px;align-items:center}
+#cover{width:110px;height:110px;border-radius:14px;background:var(--a) center/cover;display:grid;place-items:center;font-size:44px;flex:none}
+#title{font-size:20px;font-weight:700}
+input[type=range]{accent-color:var(--a)}
+#seek{width:100%;margin-top:14px}
+input[type=search]{width:100%;padding:10px 14px;border-radius:12px;border:0;background:color-mix(in srgb,var(--tx) 8%,transparent);color:var(--tx);font:inherit}
+ol{padding:0;margin:8px 0 0;list-style:none;max-height:420px;overflow:auto}
+li{padding:9px 12px;border-radius:10px;cursor:pointer}
+li:hover{background:color-mix(in srgb,var(--tx) 7%,transparent)}
+li.cur{background:color-mix(in srgb,var(--a) 28%,transparent)}
+li small{color:var(--mut);display:block}
+label{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:10px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>🎧 Мой Плеер</h1>
+  <div class="row">
+    <button id="install">⬇ Установить на ПК</button>
+    <button id="openSet">⚙ Настройки</button>
+  </div>
+</header>
+
+<section class="card" id="settings" hidden>
+  <label>Тема <select id="theme"><option value="dark">Тёмная</option><option value="light">Светлая</option></select></label>
+  <label>Цвет <input type="color" id="color" value="#1ed760"></label>
+  <label><span>Длина отрывка: <b id="lenOut"></b> сек</span><input type="range" id="len" min="15" max="20"></label>
+  <label>Громкость <input type="range" id="vol" min="0" max="100"></label>
+  <label>Плавное затухание отрывка <input type="checkbox" id="fade"></label>
+  <label>Начинать с интересного момента <input type="checkbox" id="hot"></label>
+  <label>…и в режиме «Трек целиком» тоже <input type="checkbox" id="hotFull"></label>
+  <label>Повторять плейлист <input type="checkbox" id="loop"></label>
+  <button id="clear">🗑 Очистить плейлист</button>
+</section>
+
+<section class="card" id="drop">
+  <p><b>Загрузите плейлист</b> (.csv или .txt) или перетащите файл сюда</p>
+  <div class="row">
+    <label class="btn main">📄 Выбрать плейлист<input type="file" id="list" accept=".csv,.txt" hidden></label>
+    <label class="btn">🎵 Мои аудиофайлы<input type="file" id="audioFiles" accept="audio/*" multiple hidden></label>
+  </div>
+  <p class="mut">Как получить CSV из Spotify: откройте exportify.net, войдите и нажмите Export у нужного плейлиста.<br>TXT: по одной песне в строке, «Исполнитель - Название».</p>
+  <p class="mut" id="info"></p>
+</section>
+
+<section class="card">
+  <div class="row">
+    <button data-mode="snip">✂ Отрывки</button>
+    <button data-mode="full">🎼 Трек целиком</button>
+  </div>
+  <p class="mut" id="hint"></p>
+  <div class="now">
+    <div id="cover">♪</div>
+    <div><div id="title">Плейлист пуст</div><div class="mut" id="artist"></div><div class="mut" id="status"></div></div>
+  </div>
+  <input type="range" id="seek" min="0" max="1000" value="0">
+  <div class="mut" id="time">0:00 / 0:00</div>
+  <div class="row">
+    <button id="prev">⏮</button>
+    <button id="play" class="main">▶ / ⏸</button>
+    <button id="next">⏭</button>
+    <button id="shuffle">🔀 Вперемешку</button>
+  </div>
+  <div id="spBox" hidden style="margin-top:12px"><div id="sp"></div></div>
+</section>
+
+<section class="card">
+  <input type="search" id="find" placeholder="Поиск по плейлисту">
+  <ol id="tracks"></ol>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
