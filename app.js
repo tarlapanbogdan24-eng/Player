@@ -2,11 +2,10 @@ const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
-const S = Object.assign({theme:'dark', color:'#1ed760', len:17, vol:80, fade:true, loop:true, shuffle:false, hot:true, hotFull:false, mode:'snip'}, load('set', {}));
+const S = Object.assign({theme:'dark', color:'#1ed760', len:17, vol:80, fade:true, loop:true, shuffle:false, hot:true, mode:'snip'}, load('set', {}));
 let tracks = load('tracks', []), cache = load('cache', {}), cur = -1;
-let local = [], token = 0, engine = 'audio', start = 0, fails = 0, history = [];
+let local = [], token = 0, start = 0, fails = 0, history = [];
 const audio = new Audio();
-let sp = null, spApi = null, spDone = true;
 
 /* ---------- чтение плейлиста ---------- */
 function parseCSV(text) {
@@ -65,10 +64,12 @@ function findLocal(t) {
 function addFiles(files) {
   files = [...files].filter(f => f.type.startsWith('audio') || /\.(mp3|m4a|flac|wav|ogg|aac)$/i.test(f.name));
   local.push(...files.map(file => ({file, key: norm(file.name.replace(/\.[^.]+$/, ''))})));
-  if (!tracks.length) {
-    tracks = readList('x.txt', files.map(f => f.name.replace(/\.[^.]+$/, '')).join('\n'));
-    save('tracks', tracks);
+  const found = new Set(tracks.map(t => findLocal(t)));
+  for (const f of files) if (!found.has(f)) {
+    const t = readList('x.txt', f.name.replace(/\.[^.]+$/, ''))[0];
+    if (t) tracks.push(t);
   }
+  save('tracks', tracks);
   render();
 }
 
@@ -134,29 +135,9 @@ async function bestStart(src, len) {
 }
 
 /* ---------- воспроизведение ---------- */
-window.onSpotifyIframeApiReady = api => spApi = api;
-document.body.append(Object.assign(document.createElement('script'), {src: 'https://open.spotify.com/embed/iframe-api/v1', async: true}));
-function playSpotify(uri) {
-  engine = 'spotify'; spDone = false; $('spBox').hidden = false;
-  if (sp) { sp.loadUri(uri); sp.play(); return; }
-  if (playSpotify.creating) { playSpotify.next = uri; return; }
-  playSpotify.creating = true;
-  spApi.createController($('sp'), {uri, height: 152}, c => {
-    sp = c;
-    c.addListener('ready', () => engine === 'spotify' && c.play());
-    c.addListener('playback_update', ({data: d}) => {
-      if (engine !== 'spotify') return;
-      progress(d.position / 1000, d.duration / 1000);
-      if (!spDone && d.duration && d.position >= d.duration - 800) { spDone = true; next(1); }
-    });
-    if (playSpotify.next) c.loadUri(playSpotify.next);
-  });
-}
-function stop() {
-  token++; audio.pause(); audio.onloadedmetadata = null;
-  if (sp) sp.pause();
-  engine = 'audio'; spDone = true; $('spBox').hidden = true;
-}
+function stop() { token++; audio.pause(); audio.onloadedmetadata = null; }
+/* в режиме «Трек целиком» играют только свои файлы */
+const playable = i => !!tracks[i] && (S.mode !== 'full' || !!findLocal(tracks[i]));
 async function playAt(i) {
   if (!tracks[i]) return;
   stop(); const my = token, t = tracks[i];
@@ -166,15 +147,12 @@ async function playAt(i) {
   if (file) {
     if (audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
     src = URL.createObjectURL(file); note = 'Ваш файл';
-  } else if (S.mode === 'full' && t.uri && spApi) {
-    $('status').textContent = 'Плеер Spotify (если не заиграл, нажмите ▶ в нём)';
-    fails = 0; playSpotify(t.uri); return;
   } else {
     const p = await preview(t);
     if (my !== token) return;
     if (p) {
       src = p.url; $('cover').style.backgroundImage = `url("${p.cover}")`; $('cover').textContent = '';
-      note = S.mode === 'full' ? 'Полной версии нет, играет отрывок' : 'Отрывок';
+      note = 'Отрывок';
     }
   }
   if (!src) {
@@ -185,7 +163,7 @@ async function playAt(i) {
   }
   fails = 0; start = 0;
   let from = 0;
-  if (S.mode === 'snip' ? S.hot : S.hotFull && file) {
+  if (S.mode === 'snip' && S.hot) {
     const found = await bestStart(src, S.len);
     if (my !== token) return;
     from = found;
@@ -200,15 +178,20 @@ async function playAt(i) {
   audio.play().catch(() => $('status').textContent = 'Нажмите ▶');
 }
 function next(dir) {
-  if (!tracks.length) return;
+  const pool = tracks.map((_, i) => i).filter(playable);
+  if (!pool.length) {
+    stop();
+    $('status').textContent = S.mode === 'full' ? 'Добавьте скачанные песни кнопкой «Мои аудиофайлы»' : '';
+    return;
+  }
   let i;
-  if (dir < 0 && history.length) i = history.pop();
-  else {
+  while (dir < 0 && history.length && i === undefined) { const h = history.pop(); if (playable(h)) i = h; }
+  if (i === undefined) {
     if (cur >= 0 && dir > 0) history.push(cur);
-    if (S.shuffle && tracks.length > 1) do i = Math.random() * tracks.length | 0; while (i === cur);
-    else i = cur + dir;
-    if (i >= tracks.length) { if (!S.loop) return stop(); i = 0; }
-    if (i < 0) i = tracks.length - 1;
+    const others = pool.filter(x => x !== cur);
+    if (S.shuffle && others.length) i = others[Math.random() * others.length | 0];
+    else if (dir > 0) { i = pool.find(x => x > cur); if (i === undefined) { if (!S.loop) return stop(); i = pool[0]; } }
+    else i = pool.filter(x => x < cur).pop() ?? pool[pool.length - 1];
   }
   playAt(i);
 }
@@ -218,7 +201,6 @@ function progress(pos, dur) {
   $('time').textContent = `${fmt(pos)} / ${fmt(dur || 0)}`;
 }
 audio.ontimeupdate = () => {
-  if (engine !== 'audio') return;
   if (S.mode === 'snip') {
     const passed = Math.max(0, audio.currentTime - start), left = S.len - passed;
     progress(passed, S.len);
@@ -232,7 +214,7 @@ audio.onended = () => next(1);
 function render() {
   const q = $('find').value.toLowerCase();
   $('tracks').replaceChildren(...tracks.map((t, i) => {
-    if (!(t.title + ' ' + t.artist).toLowerCase().includes(q)) return null;
+    if (!playable(i) || !(t.title + ' ' + t.artist).toLowerCase().includes(q)) return null;
     const li = document.createElement('li'), s = document.createElement('small');
     li.textContent = `${i + 1}. ${t.title}${findLocal(t) ? ' 💾' : ''}`; s.textContent = t.artist; li.append(s);
     li.className = i === cur ? 'cur' : '';
@@ -254,33 +236,35 @@ function apply() {
   document.body.className = S.theme === 'light' ? 'light' : '';
   document.documentElement.style.setProperty('--a', S.color);
   for (const k of ['theme', 'color', 'len', 'vol']) $(k).value = S[k];
-  for (const k of ['fade', 'loop', 'hot', 'hotFull']) $(k).checked = S[k];
+  for (const k of ['fade', 'loop', 'hot']) $(k).checked = S[k];
   $('lenOut').textContent = S.len;
   audio.volume = S.vol / 100;
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
   $('shuffle').classList.toggle('on', S.shuffle);
   $('hint').textContent = S.mode === 'snip'
     ? `По ${S.len} секунд каждого трека, потом сразу следующий.`
-    : 'Целиком: из ваших аудиофайлов или через Spotify (без Premium там только отрывки и есть реклама в самом Spotify).';
+    : 'Только ваши скачанные песни, каждая от начала до конца.';
   save('set', S);
+  render();
 }
-for (const k of ['theme', 'color', 'len', 'vol', 'fade', 'loop', 'hot', 'hotFull'])
+for (const k of ['theme', 'color', 'len', 'vol', 'fade', 'loop', 'hot'])
   $(k).oninput = e => { const el = e.target; S[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value; apply(); };
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
-  S.mode = b.dataset.mode; apply(); if (cur >= 0) playAt(cur);
+  S.mode = b.dataset.mode; apply();
+  if (cur < 0) return;
+  if (playable(cur)) playAt(cur); else { stop(); next(1); }
 });
 $('shuffle').onclick = () => { S.shuffle = !S.shuffle; apply(); };
 $('openSet').onclick = () => $('settings').hidden = !$('settings').hidden;
 $('play').onclick = () => {
   if (cur < 0) next(1);
-  else if (engine === 'spotify') sp?.togglePlay();
   else if (audio.paused) audio.play().catch(() => playAt(cur));
   else audio.pause();
 };
 $('next').onclick = () => { fails = 0; next(1); };
 $('prev').onclick = () => { fails = 0; next(-1); };
 $('seek').oninput = e => {
-  if (engine !== 'audio' || !audio.duration) return;
+  if (!audio.duration) return;
   const p = e.target.value / 1000;
   audio.currentTime = S.mode === 'snip' ? start + p * S.len : p * audio.duration;
 };
